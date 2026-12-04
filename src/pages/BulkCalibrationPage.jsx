@@ -75,6 +75,7 @@ import { loadPdfRuntime } from "../pdf/pdfRuntime";
 import { preloadPdfWorker, renderCertificatePdf, yieldToBrowser } from "../pdf/renderCertificatePdf";
 import { BIG_JOB_ROWS, bulkRowsRendered, runWithBusyOverlay } from "../utils/busyOverlay";
 import { batchFileBase, certificateFileName } from "../utils/pdfFileNames";
+import { browserPdfPreviewEnv, canPreviewPdfInline } from "../utils/pdfPreview";
 
 const COLUMN_HEADERS = [
   "Sr. No",
@@ -214,6 +215,14 @@ export default function BulkCalibrationPage() {
   const [zipping, setZipping] = useState(false);
   const [isClosing, setIsClosing] = useState(false);
   const previewUrlRef = useRef(null);
+  // Phones and tablets can't show a multi-page PDF inline (iPhone/iPad draw only
+  // page one, Android none), so there the certificates are listed instead.
+  const [inlinePdf] = useState(() => canPreviewPdfInline(browserPdfPreviewEnv()));
+  const partUrls = useMemo(
+    () => (inlinePdf ? [] : generatedParts.map((part) => URL.createObjectURL(part.blob))),
+    [inlinePdf, generatedParts],
+  );
+  useEffect(() => () => partUrls.forEach((url) => URL.revokeObjectURL(url)), [partUrls]);
   const fileInputRef = useRef(null);
   const pdfCache = useRef(new Map());
   const renderJobs = useRef(new Map());
@@ -1289,7 +1298,7 @@ export default function BulkCalibrationPage() {
               {submitAlert.message}
             </Alert>
           )}
-          <Stack direction="row" spacing={1.5} sx={{ flexShrink: 0 }}>
+          <Stack direction="row" spacing={1.5} useFlexGap sx={{ flexShrink: 0, flexWrap: "wrap" }}>
             <Button variant="outlined" onClick={handleBackToEdit}>
               Back to Edit
             </Button>
@@ -1309,19 +1318,58 @@ export default function BulkCalibrationPage() {
               {zipping ? "Zipping…" : "Separate PDFs (ZIP)"}
             </Button>
           </Stack>
-          <iframe
-            className="bil-enter"
-            src={`${pdfUrl}#toolbar=0&navpanes=0`}
-            type="application/pdf"
-            title="Certificate Preview"
-            style={{
-              width: "100%",
-              flex: 1,
-              minHeight: 0,
-              border: "1px solid rgba(0, 0, 0, 0.12)",
-              borderRadius: 4,
-            }}
-          />
+          {generatedParts.length > 0 && (
+            <Typography variant="body2" color="text.secondary" sx={{ flexShrink: 0 }}>
+              {generatedParts.length === 1
+                ? "1 certificate in this PDF."
+                : `${generatedParts.length} certificates in this PDF, one per instrument.`}
+            </Typography>
+          )}
+          {inlinePdf ? (
+            <iframe
+              className="bil-enter"
+              src={`${pdfUrl}#toolbar=0&navpanes=0`}
+              type="application/pdf"
+              title="Certificate Preview"
+              style={{
+                width: "100%",
+                flex: 1,
+                minHeight: 0,
+                border: "1px solid rgba(0, 0, 0, 0.12)",
+                borderRadius: 4,
+              }}
+            />
+          ) : (
+            <Stack spacing={1} sx={{ flex: 1, minHeight: 0, overflowY: "auto" }}>
+              {generatedParts.map((part, index) => (
+                <Paper
+                  key={`${part.certificateNo}-${index}`}
+                  variant="outlined"
+                  sx={{ p: 1.5, display: "flex", alignItems: "center", gap: 1.5 }}
+                >
+                  <PictureAsPdfOutlinedIcon color="action" />
+                  <Box sx={{ flex: 1, minWidth: 0 }}>
+                    <Typography variant="subtitle2" noWrap>
+                      {part.certificateNo || `Certificate ${index + 1}`}
+                    </Typography>
+                    <Typography variant="caption" color="text.secondary" noWrap component="div">
+                      {part.uucId || "Instrument"} · instrument {index + 1} of {generatedParts.length}
+                    </Typography>
+                  </Box>
+                  <Button
+                    component="a"
+                    href={partUrls[index]}
+                    target="_blank"
+                    rel="noopener"
+                    size="small"
+                    variant="outlined"
+                  >
+                    Open
+                  </Button>
+                </Paper>
+              ))}
+            </Stack>
+          )}
         </Box>
       )}
     </Container>
